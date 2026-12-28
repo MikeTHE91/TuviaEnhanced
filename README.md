@@ -1,4 +1,4 @@
-# Tuvia
+# Tuvia Enhanced
 
 <p align="center">
   <img src="./imgs/logo.png" width="200">
