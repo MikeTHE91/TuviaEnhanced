@@ -55,7 +55,10 @@ jobs:
             cmake \
             curl \
             git \
+            gnupg \
             libexpat1-dev \
+            libjpeg-dev \
+            libpng-dev \
             libxml2-dev \
             ninja-build \
             patch \
@@ -65,7 +68,8 @@ jobs:
             tar \
             unzip \
             xz-utils \
-            zlib1g-dev
+            zlib1g-dev \
+            zstd
           if ! command -v shasum >/dev/null 2>&1; then
             sudo apt-get install -y --no-install-recommends libdigest-sha-perl
           fi
@@ -73,6 +77,7 @@ jobs:
       - name: Configure VitaSDK environment
         run: |
           echo "VITASDK=${HOME}/vitasdk" >> "$GITHUB_ENV"
+          echo "VDPM_NONINTERACTIVE=1" >> "$GITHUB_ENV"
           echo "${HOME}/vitasdk/bin" >> "$GITHUB_PATH"
 
       - name: Cache VitaSDK
@@ -80,7 +85,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/vitasdk
-          key: vitasdk-${{ runner.os }}-v2
+          key: vitasdk-${{ runner.os }}-v3
 
       - name: Bootstrap VitaSDK and required port packages
         run: |
@@ -88,7 +93,7 @@ jobs:
           if [[ ! -x "$VITASDK/bin/arm-vita-eabi-gcc" ]]; then
             rm -rf "$VITASDK" "${RUNNER_TEMP}/vdpm"
             git clone --depth 1 https://github.com/vitasdk/vdpm.git "${RUNNER_TEMP}/vdpm"
-            (cd "${RUNNER_TEMP}/vdpm" && VITASDK="$VITASDK" ./bootstrap-vitasdk.sh)
+            (cd "${RUNNER_TEMP}/vdpm" && VDPM_NONINTERACTIVE=1 VITASDK="$VITASDK" ./bootstrap-vitasdk.sh)
           fi
 
           # Ensure required VitaSDK packages (Mbed TLS 3.x, zlib, zstd, libvita2d) are installed
@@ -105,11 +110,12 @@ jobs:
           fi
 
           if [[ "$need_packages" -eq 1 ]]; then
-            if vdpm --help 2>&1 | grep -q 'install'; then
-              vdpm install mbedtls zlib zstd libvita2d
+            vdpm_help="$("$VITASDK/bin/vdpm" --help 2>&1 || true)"
+            if grep -q 'install' <<<"$vdpm_help"; then
+              VDPM_NONINTERACTIVE=1 "$VITASDK/bin/vdpm" install mbedtls zlib zstd libvita2d
             else
               for pkg in mbedtls zlib zstd libvita2d; do
-                vdpm "$pkg"
+                VDPM_NONINTERACTIVE=1 "$VITASDK/bin/vdpm" "$pkg"
               done
             fi
           fi
@@ -119,7 +125,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: build/host-tools/psp2cxml-tool
-          key: psp2cxml-tool-${{ runner.os }}-v2
+          key: psp2cxml-tool-${{ runner.os }}-v3
 
       - name: Build psp2cxml-tool
         if: steps.cache-cxml.outputs.cache-hit != 'true'
@@ -141,7 +147,7 @@ jobs:
           fi
           mkdir -p build/host-tools
           bin_path="$(find "$search_dir" -maxdepth 3 -type f -executable \
-            \( -name 'psp2cxml-tool' -o -name 'psp2cxml' \) | head -n 1)"
+            \( -name 'psp2cxml-tool' -o -name 'psp2cxml' -o -name '*cxml*' \) | head -n 1)"
           if [[ -z "$bin_path" ]]; then
             echo "Could not locate built psp2cxml-tool binary" >&2
             find "$search_dir" -maxdepth 3 -ls >&2
