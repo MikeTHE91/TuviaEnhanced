@@ -2651,6 +2651,94 @@ void sample_list_motion(uint64_t now) {
     }
 }
 
+VtVitaInput vita_input;
+
+void poll_vita_shortcuts(uint64_t now) {
+    SceCtrlData pad = {};
+    if (sceCtrlPeekBufferPositive(0, &pad, 1) <= 0) return;
+    unsigned buttons = 0;
+    if (pad.buttons & SCE_CTRL_LTRIGGER) buttons |= VT_PAD_L;
+    if (pad.buttons & SCE_CTRL_RTRIGGER) buttons |= VT_PAD_R;
+    if (pad.buttons & SCE_CTRL_START) buttons |= VT_PAD_START;
+    if (pad.buttons & SCE_CTRL_SELECT) buttons |= VT_PAD_SELECT;
+    if (pad.buttons & SCE_CTRL_SQUARE) buttons |= VT_PAD_SQUARE;
+
+    VtInputContext context = VT_INPUT_CTX_BLOCKED;
+    const bool modal = !startup.ready || quitting || leaving || info || player_options || search_box ||
+        vt_dialog_active() || vt_settings_active() || watch_entry_until || watch_close_pending ||
+        home_return_until || shorts_stop_pending;
+    if (!modal) {
+        if (watch && !shorts_visible) context = VT_INPUT_CTX_WATCH;
+        else if (shorts_visible && !watch && !comments && !shorts_motion.active && !shorts_swipe.dragging)
+            context = VT_INPUT_CTX_SHORTS;
+        else if (channel_visible && !watch && active_channel_tab() < channel_tab_count &&
+                 !channel_settle.active && !channel_swipe.dragging)
+            context = VT_INPUT_CTX_CHANNEL_TABS;
+        else if (!watch && !shorts_visible && !channel_visible && home_destination == 1 &&
+                 !search_results_active() && saved_page == SavedPage::Closed &&
+                 !home_settle.active && !home_swipe.dragging)
+            context = VT_INPUT_CTX_HOME_TABS;
+    }
+
+    const VtInputAction shortcut = vt_input_step(&vita_input, context, buttons, now);
+    if (shortcut == VT_INPUT_NONE) return;
+    if (shortcut == VT_INPUT_PLAY_PAUSE) {
+        action(0, nullptr, nullptr, reinterpret_cast<void *>(static_cast<intptr_t>(202)));
+    } else if (shortcut == VT_INPUT_TOGGLE_FULLSCREEN && watch) {
+        set_fullscreen(!fullscreen);
+    } else if (shortcut == VT_INPUT_TOGGLE_CONTROLS && watch) {
+        set_controls_visible(!controls_visible);
+    } else if ((shortcut == VT_INPUT_SEEK_BACK || shortcut == VT_INPUT_SEEK_FORWARD) &&
+               watch && !media_busy() && !video_pending() && pb_player() &&
+               !(has_queued && video_request(queued.kind))) {
+        const int delta = shortcut == VT_INPUT_SEEK_FORWARD ? VT_INPUT_SEEK_STEP_MS : -VT_INPUT_SEEK_STEP_MS;
+        VtDecoderPlayerStatus status;
+        vt_decoder_get_status(pb_player(), &status);
+        if (pb_stream_info()->is_live) {
+            VtLiveWindow window = {};
+            if (pb_live_window(&window)) {
+                int go_live = 0;
+                const uint64_t pos = vt_live_clock_position(&live_clock, &window, status.position_ms,
+                    video_uploaded && status.frames_shown > 0);
+                const uint64_t target = vt_input_live_seek_target(pos, window.start_ms, window.edge_ms, delta, &go_live);
+                queued = {};
+                queued.kind = go_live ? PB_LIVE_EDGE : PB_SEEK;
+                queued.option = go_live ? 0 : PB_SEEK_LIVE;
+                queued.position = target;
+                queued.video = selected_video;
+                has_queued = true;
+                if (job && !mutation(job)) { pb_cancel(); discard_result = true; }
+            }
+        } else if (status.duration_ms) {
+            queued = {};
+            queued.kind = PB_SEEK;
+            queued.position = vt_input_seek_target(status.position_ms, status.duration_ms, delta);
+            has_queued = true;
+            if (job && !mutation(job)) { pb_cancel(); discard_result = true; }
+        }
+    } else if ((shortcut == VT_INPUT_SHORTS_PREV || shortcut == VT_INPUT_SHORTS_NEXT) && shorts_visible) {
+        const int target = shorts_index + (shortcut == VT_INPUT_SHORTS_NEXT ? 1 : -1);
+        if (target >= 0 && target < shorts_feed.count) shorts_pending = target;
+    } else if (shortcut == VT_INPUT_SHORTS_ROTATE && shorts_visible) {
+        shorts_rotate_pending = true;
+    } else if (shortcut == VT_INPUT_TAB_PREV || shortcut == VT_INPUT_TAB_NEXT) {
+        const int step = shortcut == VT_INPUT_TAB_NEXT ? 1 : -1;
+        if (context == VT_INPUT_CTX_HOME_TABS) {
+            const int target = home_category + step;
+            if (target >= 0 && target < 5) {
+                home_category_pending = target;
+                play_page_swipe_sound();
+            }
+        } else if (context == VT_INPUT_CTX_CHANNEL_TABS) {
+            const int target = active_channel_tab() + step;
+            if (target >= 0 && target < channel_tab_count) {
+                channel_tab_pending = target;
+                play_page_swipe_sound();
+            }
+        }
+    }
+}
+
 // One summary line at most every ten seconds, written only while no list
 // moves (vt_paf_log touches the memory card), and only if anything happened.
 void record_frame(uint64_t now) {
@@ -3432,6 +3520,13 @@ void tick(void *) {
         const uint64_t now = sceKernelGetProcessTimeWide();
         record_frame(now);
         sample_list_motion(now);
+        poll_vita_shortcuts(now);
+    }
+    if (const unsigned power_events = vt_power_poll()) {
+        if (power_events & VT_POWER_EVENT_SUSPEND) {
+            vt_power_set_playback_boost(0);
+            if (media_page() && !media_busy() && pb_player()) pb_pause(1);
+        }
     }
     { SlowStep step("settings"); vt_settings_update(); }
     install_native_account_rows();
@@ -3770,7 +3865,7 @@ void tick(void *) {
     update_loading();
     if (quitting && !media_busy() && job != PB_PREFERENCE && (!startup.ready || !pending_preferences) &&
         !(has_queued && queued.kind != PB_THUMB)) {
-        detach_video(); vt_image_shutdown(); pb_shutdown(); vt_log_flush(); sceKernelExitProcess(0); return;
+        detach_video(); vt_image_shutdown(); pb_shutdown(); vt_power_shutdown(); vt_log_flush(); sceKernelExitProcess(0); return;
     }
     if (auth_wait && !job && !has_queued && auth_dialog) {
         uint64_t now = sceKernelGetProcessTimeWide();
@@ -3789,12 +3884,21 @@ void tick(void *) {
     }
     bool media_job = video_request(job) || job == PB_STOP;
     if (watch && (media_job || !pb_player())) update_broadcast_controls(nullptr, sceKernelGetProcessTimeWide());
+    VtDownloadStatus dl_status = {};
+    vt_download_status(&dl_status);
+    const bool downloading = dl_status.state == VT_DOWNLOAD_RUNNING;
     auto *playback_page=media_page();
     if (playback_page && !(shorts_visible && shorts_load.pending) && !media_job && !leaving && !(has_queued && video_request(queued.kind))) {
         VtDecoderPlayer *player = pb_player();
         VtDecoderPlayerStatus status; vt_decoder_get_status(player, &status);
-        if (!player) return;
-        sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+        if (!player) {
+            vt_power_set_playback_boost(0);
+            vt_power_keep_awake(0, downloading ? 1 : 0);
+            return;
+        }
+        const bool actively_playing = !status.paused && !status.eof && !status.error;
+        vt_power_set_playback_boost(actively_playing ? 1 : 0);
+        vt_power_keep_awake(actively_playing ? 1 : 0, downloading ? 1 : 0);
         auto *context = graph::ScreenSurface::GetRawContext();
         if (context) { VideoCost cost(0); sceGxmFinish(context); }
         vt_decoder_render_complete(player);
@@ -3919,6 +4023,9 @@ void tick(void *) {
         if (!pb_stream_info()->is_live && !pb_stream_info()->is_upcoming) label(playback_page, "player_time", value);
         if (!shorts_visible && !pb_stream_info()->is_live && !seeking && status.duration_ms)
             static_cast<ui::ProgressBarTouch *>(playback_page->FindChild("progress"))->SetValue(1000.0f * status.position_ms/status.duration_ms);
+    } else {
+        vt_power_set_playback_boost(0);
+        vt_power_keep_awake(0, downloading ? 1 : 0);
     }
 }
 
@@ -4046,6 +4153,8 @@ void ready(Plugin *loaded) {
     home_footer(false);
 
     if (pb_start() == 0) {
+        vt_input_reset(&vita_input);
+        vt_power_init();
         fetch(PB_INIT);
         update_loading();
         common::MainThreadCallList::Register(tick, nullptr);
@@ -4107,6 +4216,7 @@ int main() {
     vt_settings_begin(sizes, preference_rows);
     vt_paf_log("Entering framework event loop");
     framework->Run();
+    vt_power_shutdown();
     vt_log_flush();
     sceKernelExitProcess(0);
     return 0;

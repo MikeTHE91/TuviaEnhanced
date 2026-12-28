@@ -19,7 +19,7 @@ ALLOWED = {'YouTube', 'Tuvia'}
 LOCALES = ROOT / 'resource/locale'
 # Sets that must be complete. Any other set in resource/locale is a
 # contributor's proofread translation and may be partial.
-REQUIRED = {'en', 'zh-t', 'zh-s'}
+REQUIRED = {'en', 'it', 'zh-t', 'zh-s'}
 # Names, paths and protocol words that must survive translation verbatim.
 INVARIANT = ['YouTube', 'Google', 'ux0:', 'HTTP', 'MP4', 'Wi-Fi', 'returnyoutubedislike.com',
              'https://youtu.be/']
@@ -110,7 +110,7 @@ class StringCatalogueTests(unittest.TestCase):
         locales = dict((lid, src) for src, lid in re.findall(r'<locale src="locale/([\w-]+)\.xml" id="([\w-]+)" />', table))
         # Every PS Vita system locale has a set; untranslated ones use English.
         self.assertEqual(len(locales), 20)
-        for lid, src in {'en': 'en', 'zh-t': 'zh-t', 'zh-s': 'zh-s', 'ja': 'en', 'ko': 'en'}.items():
+        for lid, src in {'en': 'en', 'it': 'it', 'zh-t': 'zh-t', 'zh-s': 'zh-s', 'ja': 'en', 'ko': 'en'}.items():
             self.assertEqual(locales[lid], src)
         # Each locale reads a set that is built in, and every built set is used.
         self.assertEqual(sorted(set(locales.values())), built_sets())
@@ -122,9 +122,11 @@ class StringCatalogueTests(unittest.TestCase):
         # The languages the app offers already read their own set, so a
         # contributor only fills in resource/locale/<lang>.xml. Until then the
         # set is empty and the language stays out of Settings.
-        for lid, name in {'de': 'de', 'es': 'es', 'fr': 'fr', 'it': 'it', 'pt': 'pt-br', 'pt-br': 'pt-br'}.items():
+        for lid, name in {'de': 'de', 'es': 'es', 'fr': 'fr', 'pt': 'pt-br', 'pt-br': 'pt-br'}.items():
             self.assertEqual(locales[lid], name)
             self.assertEqual(string_set(name), {}, name)
+        self.assertEqual(locales['it'], 'it')
+        self.assertEqual(len(string_set('it')), len(keys()))
         self.assertIn('${VITUBE_PAF_LOCALES}', (ROOT / 'cmake/Paf.cmake').read_text(encoding='utf8'))
         # Read through PAF on the UI thread, before any label is set.
         probe = (ROOT / 'src/paf_ui/probe.cpp').read_text(encoding='utf8')

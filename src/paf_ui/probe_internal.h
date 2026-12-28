@@ -38,6 +38,8 @@
 #include "paf_ui/comment_layout.h"
 #include "paf_ui/pagination.h"
 #include "paf_ui/avatars.h"
+#include "paf_ui/vita_input.h"
+#include "paf_ui/vita_power.h"
 #include "yt/share_qr.h"
 #include "yt/avatar.h"
 #include "net/download.h"

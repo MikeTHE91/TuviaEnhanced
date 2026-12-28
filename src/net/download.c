@@ -1,5 +1,6 @@
 /* GPL-3.0-only. Stream to .part, publish only a complete MP4. */
 #include "net/download.h"
+#include "net/storage_info.h"
 #include "ui/strings.h"
 #include "yt/video_actions.h"
 #include "app.h"
@@ -106,7 +107,9 @@ static void *run(void *unused) {
     int exists = sceIoGetstat(initial.path, &st) >= 0;
     if (!exists) writer.fd = sceIoOpen(partial, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     vt_io_unlock();
-    if (exists) snprintf(error, sizeof error, "%s", vt_str(S_ERR_ALREADY_SAVED));
+    if (!exists && initial.total && !vt_storage_has_space("ux0:", initial.total)) {
+        snprintf(error, sizeof error, "%s", vt_str(S_ERR_CREATE_DOWNLOAD));
+    } else if (exists) snprintf(error, sizeof error, "%s", vt_str(S_ERR_ALREADY_SAVED));
     else if (writer.fd < 0) snprintf(error, sizeof error, "%s", vt_str(S_ERR_CREATE_DOWNLOAD));
     else {
         if (!initial.total) {
@@ -115,6 +118,9 @@ static void *run(void *unused) {
             status.total = initial.total;
             pthread_mutex_unlock(&lock);
         }
+        if (initial.total && !vt_storage_has_space("ux0:", initial.total)) {
+            snprintf(error, sizeof error, "%s", vt_str(S_ERR_CREATE_DOWNLOAD));
+        } else {
         VitaHttpsClientConfig config = {0};
         config.user_agent = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip";
         config.connect_timeout_ms = 12000;
@@ -133,6 +139,7 @@ static void *run(void *unused) {
         else if (!writer.bytes || (initial.total && writer.bytes != initial.total) ||
                  (response.content_length > 0 && writer.bytes != (uint64_t)response.content_length))
             snprintf(error, sizeof error, "%s", vt_str(S_ERR_INCOMPLETE));
+        }
     }
     if (client) vita_https_client_destroy(client);
     int success = writer.fd >= 0 && !cancelled && !error[0];

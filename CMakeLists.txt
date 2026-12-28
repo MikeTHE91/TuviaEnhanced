@@ -62,10 +62,11 @@ include(cmake/Paf.cmake)
 add_executable(vitube_paf_probe src/paf_ui/runtime.c src/paf_ui/probe.cpp src/paf_ui/search_page.cpp src/paf_ui/account_page.cpp src/paf_ui/channel_page.cpp src/paf_ui/watch_page.cpp src/paf_ui/player_options.cpp src/paf_ui/shorts_page.cpp src/paf_ui/native_settings.cpp
   src/paf_ui/native_dialog.cpp
   src/paf_ui/pull_refresh.c src/paf_ui/live_badge.c src/paf_ui/image_fetch.c src/paf_ui/tab_layout.c src/paf_ui/pop_fade.c src/paf_ui/launch_param.c src/paf_ui/comment_sheet.c
+  src/paf_ui/vita_input.c src/paf_ui/vita_power.c
   src/media/live_window.c
   src/paf_ui/widget_position.cpp src/paf_ui/search_headers.cpp src/paf_ui/header_gradient.c src/paf_ui/home_swipe.c src/paf_ui/watch_pager.c src/paf_ui/startup_queue.c src/paf_ui/shorts_swipe.c src/paf_ui/shorts_load.c src/paf_ui/comment_layout.c src/paf_ui/pagination.c
   src/paf_ui/avatars.cpp src/yt/avatar.c src/yt/avatar_lookup.c src/yt/watch_details.c
-  src/yt/video_actions.c src/yt/share_qr.c src/yt/comments.c src/net/download.c src/net/saved_video.c external/qrcodegen/qrcodegen.c
+  src/yt/video_actions.c src/yt/share_qr.c src/yt/comments.c src/net/download.c src/net/saved_video.c src/net/storage_info.c external/qrcodegen/qrcodegen.c
   src/paf_ui/backend.c src/paf_ui/video_convert.c src/log.c src/store.c src/data_reset.c src/demo_filter.c
   src/ui/strings.c src/ui/strings_table.c src/ui/strings_en.c
   src/net/http.c src/yt/parse.c src/yt/innertube.c src/yt/oauth.c src/yt/region.c src/yt/login_qr.c

@@ -12,8 +12,9 @@
 #include <stdarg.h>
 #include <dirent.h>
 #include <psp2/io/dirent.h>
+#include <psp2/io/devctl.h>
 static pthread_mutex_t io_lock=PTHREAD_MUTEX_INITIALIZER;
-static int mode,write_calls;
+static int mode,write_calls,https_calls;
 static const char payload[]="abcdefghijklmnopqrstuvwxyz";
 static const char cover[]="downloaded image bytes";
 static DIR *downloads;
@@ -55,6 +56,15 @@ int sceIoRename(const char *a,const char *b) {
     return mode == 7 && extension && !strcmp(extension, ".mp4") ? -1 : rename(a,b);
 }
 int sceIoRemove(const char *p) { return unlink(p); }
+int sceIoDevctl(const char *dev, unsigned int cmd, void *indata, int inlen, void *outdata, int outlen) {
+    (void)indata; (void)inlen;
+    assert(!strcmp(dev, "ux0:") && cmd == 0x3001 && outdata && outlen == (int)sizeof(SceIoDevInfo));
+    SceIoDevInfo *info = outdata;
+    info->max_size = 1024ULL * 1024ULL * 1024ULL;
+    info->free_size = mode == 12 ? 4ULL * 1024ULL * 1024ULL : 512ULL * 1024ULL * 1024ULL;
+    info->cluster_size = 32768;
+    return 0;
+}
 struct VitaHttpsClient { int unused; };
 VitaHttpsClient *vita_https_client_create(const VitaHttpsClientConfig *config) {
     assert(config->request_timeout_ms > 60000 || (mode == 11 && config->request_timeout_ms == 5000));
@@ -64,6 +74,7 @@ VitaHttpsClient *vita_https_client_create(const VitaHttpsClientConfig *config) {
 void vita_https_client_destroy(VitaHttpsClient *c) { free(c); }
 int vita_https_perform(VitaHttpsClient *client,const VitaHttpsRequest *r,VitaHttpsResponse *out) {
     (void)client;
+    https_calls++;
     assert(!r->headers && !strncmp(r->url,"https://",8));
     if (!strcmp(r->method, "HEAD")) {
         assert(mode == 11 && !r->write);
@@ -192,6 +203,10 @@ int main(int argc,char **argv) {
         FILE *file=fopen(state.path,"rb");assert(file);char readback[16]={0};
         assert(fread(readback,1,sizeof readback,file)==8);fclose(file);
         assert(!strcmp(readback,"original"));
+    } else if (mode == 12) {
+        assert(state.state == VT_DOWNLOAD_FAILED && https_calls == 0);
+        assert(strstr(state.error, "ux0:") != NULL);
+        assert(access(state.path, F_OK) != 0);
     } else {
         assert(state.state==((mode==5 || mode==6)?VT_DOWNLOAD_CANCELLED:VT_DOWNLOAD_FAILED));
         assert(access(state.path,F_OK)!=0);

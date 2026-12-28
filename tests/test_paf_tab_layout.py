@@ -45,6 +45,10 @@ int main(void) {
     const char *long_labels[] = {"Everything at once", "Breaking news today", "Podcasts and talk",
                                  "Music videos", "Live streams now"};
     if (layout(long_labels, center, width)) return 1;
+    /* Italian category labels fit cleanly with Dal vivo wider than Tutto. */
+    const char *it[] = {"Tutto", "Notizie", "Podcast", "Musica", "Dal vivo"};
+    if (layout(it, center, width)) return 1;
+    CHECK(width[4] > width[0]);
     puts("tab layout ok");
     return 0;
 }

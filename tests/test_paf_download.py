@@ -23,7 +23,7 @@ class DownloadTests(unittest.TestCase):
             "-I" + str(fixture), "-I" + str(ROOT / "src"),
             "-I" + str(ROOT / "external/vita-https/include"),
             "-I" + str(ROOT / "external/jansson"),
-            str(ROOT / "src/net/download.c"), str(fixture / "harness.c"),
+            str(ROOT / "src/net/download.c"), str(ROOT / "src/net/storage_info.c"), str(fixture / "harness.c"),
             str(ROOT / "src/net/saved_video.c"), str(ROOT / "src/ui/strings_en.c"),
             str(ROOT / "tests/fixtures/strings_en_stub.c"), "-l:" + jansson, "-o", str(cls.harness)], check=True)
 
@@ -70,3 +70,6 @@ class DownloadTests(unittest.TestCase):
 
     def test_active_card_gets_cover_real_progress_and_only_cancels_its_transfer(self):
         self.scenario(11)
+
+    def test_insufficient_ux0_space_fails_before_transfer(self):
+        self.scenario(12)
