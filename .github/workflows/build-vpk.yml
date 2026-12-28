@@ -1,0 +1,221 @@
+name: Build Tuvia VPK
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-vpk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Host Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libjansson-dev \
+            python3
+
+      - name: Run Python & C/C++ host test suite
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  build-vpk:
+    name: Build Tuvia.vpk
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            bzip2 \
+            ca-certificates \
+            cmake \
+            curl \
+            git \
+            libdigest-sha-perl \
+            libexpat1-dev \
+            libxml2-dev \
+            ninja-build \
+            patch \
+            pkg-config \
+            python3 \
+            tar \
+            unzip \
+            xz-utils \
+            zlib1g-dev
+
+      - name: Prepare VitaSDK directory
+        run: |
+          sudo mkdir -p /usr/local/vitasdk
+          sudo chown -R "$(id -u):$(id -g)" /usr/local/vitasdk
+          echo "VITASDK=/usr/local/vitasdk" >> "$GITHUB_ENV"
+          echo "/usr/local/vitasdk/bin" >> "$GITHUB_PATH"
+
+      - name: Cache VitaSDK
+        id: cache-vitasdk
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/vitasdk
+          key: vitasdk-${{ runner.os }}-v1
+
+      - name: Bootstrap VitaSDK and required port packages
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$VITASDK/bin/arm-vita-eabi-gcc" ]]; then
+            rm -rf "${RUNNER_TEMP}/vdpm"
+            git clone --depth 1 https://github.com/vitasdk/vdpm.git "${RUNNER_TEMP}/vdpm"
+            (cd "${RUNNER_TEMP}/vdpm" && ./bootstrap-vitasdk.sh)
+          fi
+
+          # Ensure required VitaSDK packages (Mbed TLS 3.x, zlib, zstd, libvita2d) are installed
+          need_packages=0
+          if [[ ! -f "$VITASDK/arm-vita-eabi/include/mbedtls/build_info.h" ]] || \
+             ! grep -Eq 'MBEDTLS_VERSION_NUMBER[[:space:]]+0x03[0-9A-Fa-f]{6}' \
+               "$VITASDK/arm-vita-eabi/include/mbedtls/build_info.h"; then
+            need_packages=1
+          fi
+          if [[ ! -f "$VITASDK/arm-vita-eabi/include/zlib.h" ]] || \
+             [[ ! -f "$VITASDK/arm-vita-eabi/lib/pkgconfig/libzstd.pc" ]] || \
+             [[ ! -f "$VITASDK/arm-vita-eabi/include/vita2d.h" ]]; then
+            need_packages=1
+          fi
+
+          if [[ "$need_packages" -eq 1 ]]; then
+            if vdpm --help 2>&1 | grep -q 'install'; then
+              vdpm install mbedtls zlib zstd libvita2d
+            else
+              for pkg in mbedtls zlib zstd libvita2d; do
+                vdpm "$pkg"
+              done
+            fi
+          fi
+
+      - name: Cache psp2cxml-tool
+        id: cache-cxml
+        uses: actions/cache@v4
+        with:
+          path: build/host-tools/psp2cxml-tool
+          key: psp2cxml-tool-${{ runner.os }}-v1
+
+      - name: Build psp2cxml-tool
+        if: steps.cache-cxml.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP}/psp2cxml-tool"
+          git clone --depth 1 https://github.com/Princess-of-Sleeping/psp2cxml-tool.git \
+            "${RUNNER_TEMP}/psp2cxml-tool"
+          cmake -S "${RUNNER_TEMP}/psp2cxml-tool" \
+            -B "${RUNNER_TEMP}/psp2cxml-tool/build" \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "${RUNNER_TEMP}/psp2cxml-tool/build" --parallel "$(nproc)"
+          mkdir -p build/host-tools
+          bin_path="$(find "${RUNNER_TEMP}/psp2cxml-tool/build" -maxdepth 3 -type f -executable \
+            \( -name 'psp2cxml-tool' -o -name 'psp2cxml' \) | head -n 1)"
+          if [[ -z "$bin_path" ]]; then
+            echo "Could not locate built psp2cxml-tool binary" >&2
+            find "${RUNNER_TEMP}/psp2cxml-tool/build" -maxdepth 3 -ls >&2
+            exit 1
+          fi
+          install -m 0755 "$bin_path" build/host-tools/psp2cxml-tool
+
+      - name: Cache bundled FFmpeg (h264_vita)
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: external/vita-hw-decoder/build/deps/ffmpeg-vita-hw
+          key: ffmpeg-vita-hw-${{ runner.os }}-${{ hashFiles('external/vita-hw-decoder/tools/build-ffmpeg.sh', 'external/vita-hw-decoder/tools/*.patch') }}
+
+      - name: Build bundled FFmpeg (h264_vita)
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd external/vita-hw-decoder
+          VITAWAVE_FFMPEG_JOBS="$(nproc)" ./tools/build-ffmpeg.sh
+
+      - name: Cache bundled libcurl (Mbed TLS)
+        id: cache-curl
+        uses: actions/cache@v4
+        with:
+          path: external/vita-https/build/deps/curl-mbedtls
+          key: curl-mbedtls-${{ runner.os }}-${{ hashFiles('external/vita-https/tools/build-curl-mbedtls.sh', 'external/vita-https/patches/*') }}
+
+      - name: Build bundled libcurl (Mbed TLS)
+        if: steps.cache-curl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd external/vita-https
+          VITA_HTTPS_BUILD_JOBS="$(nproc)" ./tools/build-curl-mbedtls.sh
+
+      - name: Bootstrap ScePaf headers and weak stubs
+        run: python3 -B tools/bootstrap_paf.py --probe --sdk "$VITASDK"
+
+      - name: Configure and build Tuvia.vpk
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/paf-probe -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVITUBE_CXML_TOOL="${PWD}/build/host-tools/psp2cxml-tool"
+          cmake --build build/paf-probe --parallel "$(nproc)"
+          ls -lh build/paf-probe/Tuvia.vpk
+
+      - name: Upload Tuvia.vpk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tuvia-vpk
+          path: build/paf-probe/Tuvia.vpk
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build-vpk
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Tuvia.vpk artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Tuvia-vpk
+          path: dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/Tuvia.vpk --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG_NAME" dist/Tuvia.vpk \
+              --title "Tuvia ${TAG_NAME}" \
+              --generate-notes \
+              --repo "$GITHUB_REPOSITORY"
+          fi
