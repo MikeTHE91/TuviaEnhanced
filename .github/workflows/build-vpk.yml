@@ -40,6 +40,8 @@ jobs:
     name: Build Tuvia.vpk
     needs: test
     runs-on: ubuntu-latest
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
     steps:
       - name: Checkout repository
@@ -138,7 +140,8 @@ jobs:
             cmake -S "${RUNNER_TEMP}/psp2cxml-tool" \
               -B "${RUNNER_TEMP}/psp2cxml-tool/build" \
               -G Ninja \
-              -DCMAKE_BUILD_TYPE=Release
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5
             cmake --build "${RUNNER_TEMP}/psp2cxml-tool/build" --parallel "$(nproc)"
             search_dir="${RUNNER_TEMP}/psp2cxml-tool/build"
           else
@@ -146,7 +149,7 @@ jobs:
             search_dir="${RUNNER_TEMP}/psp2cxml-tool"
           fi
           mkdir -p build/host-tools
-          bin_path="$(find "$search_dir" -maxdepth 3 -type f -executable \
+          bin_path="$(find "$search_dir" -maxdepth 3 -not -path '*/CMakeFiles/*' -type f -executable \
             \( -name 'psp2cxml-tool' -o -name 'psp2cxml' -o -name '*cxml*' \) | head -n 1)"
           if [[ -z "$bin_path" ]]; then
             echo "Could not locate built psp2cxml-tool binary" >&2
